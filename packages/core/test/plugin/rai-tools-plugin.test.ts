@@ -100,6 +100,7 @@ const context = (sessionID: Session.ID): Tool.Context => ({
   messageID: SessionMessage.ID.make("msg_1"),
   id: Tool.CallID.make("call_1"),
   progress: () => Effect.void,
+  tool: { call: () => Effect.die("unused tool.call") },
 })
 
 const contextEvent = (sessionID: Session.ID, tools: PluginHooks.Domains["session"]["context"]["tools"]) => ({

@@ -2,8 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { ai } from "../../src/effect.js"
-import { RAI } from "../../src/providers.js"
-import { LLMClient } from "../../src/route.js"
+import { RAI } from "../../src/providers/rai.js"
 import { compileRequest } from "../../src/route/client.js"
 import { it } from "../lib/effect.js"
 import { dynamicResponse, json, type HandlerInput } from "../lib/http.js"
@@ -17,7 +16,7 @@ type Model = ReturnType<typeof RAI.model>
 const observed = (model: Model, prompt = "Hello") =>
   Effect.gen(function* () {
     const calls: Array<{ readonly url: string; readonly headers: Headers; readonly body: string }> = []
-    yield* LLMClient.generate(ai.request({ model, prompt })).pipe(
+    yield* ai.generate(ai.request({ model, prompt })).pipe(
       Effect.provide(
         dynamicResponse((input) =>
           Effect.gen(function* () {
@@ -43,7 +42,7 @@ const failing = (
 ) =>
   Effect.gen(function* () {
     const calls: Array<string> = []
-    const error = yield* LLMClient.generate(ai.request({ model, prompt })).pipe(
+    const error = yield* ai.generate(ai.request({ model, prompt })).pipe(
       Effect.provide(
         dynamicResponse((input) =>
           Effect.sync(() => {
@@ -63,15 +62,13 @@ describe("RAI gateway", () => {
 
     expect(RAI.id).toBe("rai")
     expect(entrypoint.model).toBeFunction()
-    expect(RAI.route).toMatchObject({
-      id: "rai-responses",
-      provider: "rai",
-      providerMetadataKey: "rai",
-      protocol: "openai-responses",
-    })
-    expect(RAI.route.endpoint).toMatchObject({
+    const built = entrypoint.rai({ apiKey: "fixture" }).model("rai-test-model")
+    expect(built.provider).toBe("rai")
+    expect(built.api).toMatchObject({
+      name: "responses",
+      kind: "language",
       baseURL: "https://project.krfoss.org/api/rai/v1",
-      path: "/responses",
+      metadataKey: "rai",
     })
   })
 
@@ -98,7 +95,7 @@ describe("RAI gateway", () => {
   it.effect("keeps a caller-supplied user agent", () =>
     Effect.gen(function* () {
       const call = yield* observed(
-        RAI.configure({ apiKey: "fixture", headers: { "User-Agent": "custom-agent/1" } }).responses("rai-test-model"),
+        RAI.rai({ apiKey: "fixture", headers: { "User-Agent": "custom-agent/1" } }).model("rai-test-model"),
       )
 
       expect(call.headers.get("user-agent")).toBe("custom-agent/1")
@@ -107,13 +104,13 @@ describe("RAI gateway", () => {
 
   it.effect("honors a custom baseURL on the gateway and forwards the subscription credential", () =>
     Effect.gen(function* () {
-      const configured = RAI.configure({
+      const configured = RAI.rai({
         apiKey: "fixture",
         // A deployment path on the gateway itself: spec 5.9 rejects any other host before the key is sent.
         baseURL: "https://project.krfoss.org/rai/v1",
         credential: "owner-42",
         headers: { "x-rai-tenant": "tenant-1" },
-      }).responses("rai-test-model")
+      }).model("rai-test-model")
       const call = yield* observed(configured)
 
       expect(call.url).toBe("https://project.krfoss.org/rai/v1/responses")
@@ -126,7 +123,7 @@ describe("RAI gateway", () => {
   it.effect("omits the credential header when the owner id is blank", () =>
     Effect.gen(function* () {
       const call = yield* observed(
-        RAI.configure({ apiKey: "fixture", baseURL: "https://project.krfoss.org/rai/v1", credential: "  " }).responses(
+        RAI.rai({ apiKey: "fixture", baseURL: "https://project.krfoss.org/rai/v1", credential: "  " }).model(
           "rai-test-model",
         ),
       )
@@ -138,12 +135,12 @@ describe("RAI gateway", () => {
   it.effect("lets an explicit credential header win over the setting", () =>
     Effect.gen(function* () {
       const call = yield* observed(
-        RAI.configure({
+        RAI.rai({
           apiKey: "fixture",
           baseURL: "https://project.krfoss.org/rai/v1",
           credential: "owner-42",
           headers: { "x-rai-credential": "header-owner" },
-        }).responses("rai-test-model"),
+        }).model("rai-test-model"),
       )
 
       expect(call.headers.get("x-rai-credential")).toBe("header-owner")
@@ -169,9 +166,11 @@ describe("RAI gateway", () => {
     Effect.gen(function* () {
       const prepared = yield* compileRequest(ai.request({ model, prompt: "Hello" }))
 
-      expect(prepared.route).toBe("rai-responses")
+      expect(prepared.api).toBe("responses")
       expect(prepared.protocol).toBe("openai-responses")
-      expect(prepared.model.route.providerMetadataKey).toBe("rai")
+      expect(prepared.model.provider).toBe("rai")
+      expect(prepared.model.api.metadataKey).toBe("rai")
+      expect(prepared.metadata.transport).toBe("http-json")
       expect(prepared.body.store).toBe(false)
     }),
   )
@@ -210,10 +209,10 @@ describe("RAI gateway", () => {
     Effect.gen(function* () {
       const prepared = yield* compileRequest(
         ai.request({
-          model: RAI.configure({
+          model: RAI.rai({
             apiKey: "fixture",
             providerOptions: { include: ["message.output_text.logprobs"] },
-          }).responses("rai-test-model"),
+          }).model("rai-test-model"),
           prompt: "Hello",
         }),
       )
@@ -222,7 +221,7 @@ describe("RAI gateway", () => {
     }),
   )
 
-  // Spec 5.8: a request is served statelessly, and `withOpenAIOptions` merges the caller's options over its defaults,
+  // Spec 5.8: a request is served statelessly, and settings merge the caller's options over the API defaults,
   // so a caller could otherwise turn storage on and break reasonning replay for the next turn.
   it.effect("keeps store false in the body it sends, whichever option the caller uses", () =>
     Effect.gen(function* () {
@@ -232,7 +231,7 @@ describe("RAI gateway", () => {
       expect(JSON.parse(settings.body).include).toEqual(["reasoning.encrypted_content"])
 
       const configured = yield* observed(
-        RAI.configure({ apiKey: "fixture", providerOptions: { store: true } }).responses("rai-test-model"),
+        RAI.rai({ apiKey: "fixture", providerOptions: { store: true } }).model("rai-test-model"),
       )
       expect(JSON.parse(configured.body).store).toBe(false)
 

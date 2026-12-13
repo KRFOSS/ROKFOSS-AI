@@ -1,6 +1,6 @@
 {
   "name": "@opencode/pty",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Persistent PTY service for OpenCode",
   "type": "module",
   "cpu": [
@@ -28,12 +28,10 @@
     "index.js"
   ],
   "optionalDependencies": {
-
-    "@opencode/pty-darwin-x64": "0.6.0",
-    "@opencode/pty-linux-x64-gnu": "0.6.0",
-    "@opencode/pty-linux-x64-musl": "0.6.0",
-    "@opencode/pty-win32-x64": "0.6.0"
-
+    "@opencode/pty-darwin-x64": "0.6.1",
+    "@opencode/pty-linux-x64-gnu": "0.6.1",
+    "@opencode/pty-linux-x64-musl": "0.6.1",
+    "@opencode/pty-win32-x64": "0.6.1"
   },
   "publishConfig": {
     "access": "public"

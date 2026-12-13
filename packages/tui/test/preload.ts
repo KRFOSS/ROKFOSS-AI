@@ -3,6 +3,8 @@ import { NativeError, NativeStatus, OptimizedBuffer } from "@opentui/core"
 // Suites assert the English interface copy. Language detection would otherwise follow the
 // developer's LANG and turn those frames Korean, so tests pin English unless they ask for more.
 process.env.OPENCODE_TUI_LANGUAGE ??= "en"
+// Tests set feature flags through the TUI config; a developer's OPENCODE_FLAGS, such as `all`, would override them.
+delete process.env.OPENCODE_FLAGS
 
 // Workaround: OpenTUI's test renderer can read a frame while the native writer is still flushing
 // output, which throws OutputBusy until the event loop runs. Frame reads poll, so fall back to the

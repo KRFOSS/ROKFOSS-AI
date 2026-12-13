@@ -1,5 +1,5 @@
 import { TextAttributes, type KeyEvent, type ScrollBoxRenderable, type TextareaRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { randomBytes } from "node:crypto"
 import { RaiRooms } from "@opencode/schema/rai-rooms"
 import { RaiTurns } from "@opencode/schema/rai-turns"
@@ -1094,7 +1094,7 @@ export function RoomsView() {
                                 <box paddingLeft={1} paddingRight={1}>
                                   <markdown
                                     syntaxStyle={syntax()}
-                                    renderNode={plugins.markdown()}
+                                    renderBlock={plugins.markdown()}
                                     streaming={line.id.startsWith("live-text-")}
                                     content={line.text}
                                     conceal={markdownMode() === "rendered"}

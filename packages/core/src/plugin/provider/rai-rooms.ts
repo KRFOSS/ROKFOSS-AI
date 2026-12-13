@@ -766,7 +766,9 @@ function userScoped(entry: Document, roots: readonly string[]) {
   if (entry instanceof ConfigIntegration.Document) return false
   if (entry instanceof ConfigIntegration.WellKnownDocument) return false
   const file = entry.path
-  return file === undefined || roots.some((root) => FSUtil.contains(root, file))
+  if (file !== undefined) return roots.some((root) => FSUtil.contains(root, file))
+  // Pathless: only the plain schema Document (env content / HKLM managed), never a remote subclass.
+  return Object.getPrototypeOf(entry) === Document.prototype
 }
 
 export const resolveEndpoint = Effect.fn("RaiRooms.endpoint")(function* () {

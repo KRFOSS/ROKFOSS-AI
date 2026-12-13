@@ -119,7 +119,7 @@ The fork keeps its changes in as few places as possible:
 | Language setting      | one entry in `packages/tui/src/component/dialog-config.tsx`                                                                                                                                                        |
 | Provider              | `packages/ai/src/providers/rai.ts`, `packages/core/src/plugin/provider/rai.ts`, `packages/schema/src/rai.ts`, `packages/tui/src/component/dialog-rai.tsx`                                                          |
 | Web search            | `packages/core/src/plugin/websearch/rai.ts` (registered in `websearch/index.ts`, not via `WebSearchProvider.register`)                                                                                             |
-| CI runners            | `runs-on` labels in `check.yml`, `check-test.yml`, `check-nix.yml`, `bot-nix-hashes.yml`, `check-process-daemon.yml`, `release-process-daemon.yml` — `blacksmith-*` replaced with GitHub-hosted labels (see below) |
+| CI runners            | `runs-on` labels in `check.yml`, `check-test.yml`, `check-nix.yml`, `check-ai-rs.yml`, `check-cli-rs.yml`, `release-ai-rs.yml`, `bot-nix-hashes.yml`, `check-process-daemon.yml`, `release-process-daemon.yml` — `blacksmith-*` replaced with GitHub-hosted labels (see below) |
 
 ### CI runners
 

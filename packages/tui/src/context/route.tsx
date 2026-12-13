@@ -44,7 +44,7 @@ export type RoomsRoute = {
 
 export type Route = HomeRoute | SessionRoute | PluginRoute | RoomsRoute
 
-export const { use: useRoute, provider: RouteProvider } = createSimpleContext({
+export const { use: useRoute, provider: RouteProvider, context: RouteContext } = createSimpleContext({
   name: "Route",
   init: (props: { initialRoute?: Route }) => {
     const startup = useTuiStartup()

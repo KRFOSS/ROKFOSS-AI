@@ -135,7 +135,12 @@ describe("Session.mirror", () => {
       const session = yield* Session.Service
       const bus = yield* Bus.Service
       const created = yield* session.create({ location })
-      const mirror = SessionMirror.make({ bus, get: session.get, isActive: () => Effect.succeed(true) })
+      const mirror = SessionMirror.make({
+        bus,
+        get: session.get,
+        isActive: () => Effect.succeed(true),
+        serialized: (_sessionID, effect) => effect,
+      })
       const busy = new Session.BusyError({ sessionID: created.id })
       expect(yield* Effect.flip(mirror.user({ sessionID: created.id, text: "글" }))).toEqual(busy)
       expect(yield* Effect.flip(mirror.answer({ sessionID: created.id, model }))).toEqual(busy)

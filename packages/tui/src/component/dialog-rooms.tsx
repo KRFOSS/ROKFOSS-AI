@@ -1,5 +1,5 @@
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { RaiRooms } from "@opencode/schema/rai-rooms"
 import { RaiTurns } from "@opencode/schema/rai-turns"
 import { SessionID } from "@opencode/schema/session-id"

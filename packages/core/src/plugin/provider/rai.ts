@@ -227,13 +227,17 @@ export function toModels(
 
 /**
  * Documents a project cannot write: the global config directory, the system directory, and the
- * `OPENCODE_CONFIG_CONTENT` document, which has no path. An integration document is remote, not the user's own.
+ * pathless local documents — `OPENCODE_CONFIG_CONTENT` (this process's environment) and the HKLM
+ * managed registry config (administrators only). Only the plain schema `Document` is trusted
+ * without a path: a subclass is a remote/other source, so a new one upstream can never become
+ * trusted merely by having no path. An integration document is remote, not the user's own.
  */
 function userScoped(entry: Document, roots: readonly string[]) {
   if (entry instanceof ConfigIntegration.Document) return false
   if (entry instanceof ConfigIntegration.WellKnownDocument) return false
   const file = entry.path
-  return file === undefined || roots.some((root) => FSUtil.contains(root, file))
+  if (file !== undefined) return roots.some((root) => FSUtil.contains(root, file))
+  return Object.getPrototypeOf(entry) === Document.prototype
 }
 
 export const RaiPlugin = define({

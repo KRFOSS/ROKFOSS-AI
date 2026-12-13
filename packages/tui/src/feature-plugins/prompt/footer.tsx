@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { contextUsage, formatContextUsage } from "../../util/session"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { TextAttributes } from "@opentui/core"
 import { useInteractivity } from "../../context/interactivity"
 import { stringWidth } from "../../util/string-width"
@@ -9,6 +9,8 @@ import { t } from "../../i18n"
 import { createGoal, GoalStatus } from "./goal"
 import { boundRoomTitle } from "../../component/rooms-nav"
 import { localToolsDisabled } from "../../util/local-tools"
+import { busyCounts, busyTab } from "../../routes/session/composer/tabs"
+import { useConfig } from "../../config"
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -20,21 +22,25 @@ export function PromptFooter(props: {
   sessionID?: string
   mode: "normal" | "shell"
   showDetails: boolean
+  hints?: boolean
 }) {
   const dimensions = useTerminalDimensions()
   const [liveHovered, setLiveHovered] = createSignal(false)
+  const counts = createMemo(() =>
+    props.sessionID
+      ? busyCounts({ data: props.context.data, sessionID: props.sessionID, location: props.context.location })
+      : { scripts: 0, subagents: 0, shells: 0 },
+  )
+  const scripts = createMemo(() => {
+    const count = counts().scripts
+    return count ? t(count === 1 ? "{{count}} script" : "{{count}} scripts", { count }) : undefined
+  })
   const subagents = createMemo(() => {
-    if (!props.sessionID) return 0
-    const count = props.context.data.session
-      .family(props.sessionID)
-      .filter((id) => id !== props.sessionID && props.context.data.session.status(id) === "running").length
+    const count = counts().subagents
     return count ? t(count === 1 ? "{{count}} subagent" : "{{count}} subagents", { count }) : undefined
   })
   const shells = createMemo(() => {
-    if (!props.sessionID) return 0
-    const count = props.context.data.shell
-      .list(props.context.location)
-      .filter((shell) => shell.metadata.sessionID === props.sessionID).length
+    const count = counts().shells
     return count ? t(count === 1 ? "{{count}} shell" : "{{count}} shells", { count }) : undefined
   })
   const room = createMemo(() => boundRoomTitle(props.sessionID))
@@ -76,14 +82,15 @@ export function PromptFooter(props: {
   const details = createMemo(() =>
     [roomLabel(), localToolsText(), ...status()].filter((item): item is string => Boolean(item)),
   )
-  const live = createMemo(() => Boolean(subagents() || shells()))
+  const live = createMemo(() => [scripts(), subagents(), shells()].filter((item): item is string => Boolean(item)))
   const goal = createGoal(props.context, () => props.sessionID)
   // Prompt hints read as disabled while the session does not own input, e.g. while a side panel is focused.
   const interactive = useInteractivity()
   const shortcut = (id: string) => props.context.keymap.shortcuts(id)[0]
   const layout = createMemo(() => {
-    const command = shortcut("command.palette.show")
-    if (details().length === 0) return { usage: false, shortcuts: dimensions().width >= 44 }
+    const hints = props.hints !== false
+    const command = hints ? shortcut("command.palette.show") : undefined
+    if (details().length === 0) return { usage: false, shortcuts: hints && dimensions().width >= 44 }
     return promptFooterLayout({
       width: Math.max(0, dimensions().width - 8),
       usage: details(),
@@ -95,16 +102,14 @@ export function PromptFooter(props: {
     <Switch>
       <Match when={props.mode === "normal"}>
         <Switch>
-          <Match when={goal() || live() || details().length > 0}>
+          <Match when={goal() || live().length > 0 || details().length > 0}>
             <box flexDirection="row" flexShrink={props.showDetails && layout().usage ? 0 : 1} minWidth={0}>
-              <Show when={live()}>
+              <Show when={live().length > 0}>
                 <box
                   flexShrink={0}
                   onMouseOver={() => setLiveHovered(true)}
                   onMouseOut={() => setLiveHovered(false)}
-                  onMouseUp={() =>
-                    props.context.keymap.dispatch("session.child.first", subagents() ? "subagents" : "shell")
-                  }
+                  onMouseUp={() => props.context.keymap.dispatch("session.child.first", busyTab(counts()))}
                 >
                   <text
                     fg={liveHovered() ? props.context.theme.text.base : props.context.theme.text.muted}
@@ -113,14 +118,12 @@ export function PromptFooter(props: {
                     <Show when={shortcut("session.child.first")}>
                       {(value) => <span style={{ fg: props.context.theme.text.base }}>{value()} </span>}
                     </Show>
-                    <Show when={subagents()}>{(value) => <>{value()}</>}</Show>
-                    <Show when={subagents() && shells()}> · </Show>
-                    <Show when={shells()}>{(value) => <>{value()}</>}</Show>
+                    {live().join(" · ")}
                   </text>
                 </box>
               </Show>
               <Show when={props.sessionID && goal()}>
-                <Show when={live()}>
+                <Show when={live().length > 0}>
                   <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
                     {" · "}
                   </text>
@@ -131,7 +134,7 @@ export function PromptFooter(props: {
                 <Show when={roomLabel()}>
                   {(value) => (
                     <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
-                      <Show when={live() || goal()}> · </Show>
+                      <Show when={live().length > 0 || goal()}> · </Show>
                       {value()}
                     </text>
                   )}
@@ -140,7 +143,7 @@ export function PromptFooter(props: {
                   {(value) => (
                     <box flexShrink={0} onMouseUp={() => props.context.keymap.dispatch("session.local_tools.toggle")}>
                       <text fg={props.context.theme.text.muted} wrapMode="none">
-                        <Show when={live() || goal() || roomLabel()}> · </Show>
+                        <Show when={live().length > 0 || goal() || roomLabel()}> · </Show>
                         <span
                           style={{
                             fg: value().off
@@ -157,7 +160,7 @@ export function PromptFooter(props: {
                 </Show>
                 <Show when={status().length > 0}>
                   <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
-                    <Show when={live() || goal() || roomLabel() || localTools()}> · </Show>
+                    <Show when={live().length > 0 || goal() || roomLabel() || localTools()}> · </Show>
                     {status().join(" · ")}
                   </text>
                 </Show>
@@ -204,9 +207,18 @@ export default Plugin.define({
   setup(context) {
     context.ui.slot({
       append: "prompt.footer",
-      render: (props) => (
-        <PromptFooter context={context} sessionID={props.sessionID} mode={props.mode} showDetails={props.showDetails} />
-      ),
+      render: (props) => {
+        const config = useConfig().data
+        return (
+          <PromptFooter
+            context={context}
+            sessionID={props.sessionID}
+            mode={props.mode}
+            showDetails={props.showDetails}
+            hints={config.prompt?.hints}
+          />
+        )
+      },
     })
   },
 })
@@ -222,3 +234,4 @@ function promptFooterLayout(input: { width: number; usage: string[]; shortcuts: 
   if (!usage && shortcuts && stringWidth(shortcuts) <= available) return { usage: false, shortcuts: true }
   return { usage: false, shortcuts: false }
 }
+

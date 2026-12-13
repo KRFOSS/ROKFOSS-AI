@@ -1,6 +1,7 @@
 import type { UsageLimitsBudget, UsageLimitsInfo } from "@opencode/client"
 import { t } from "../i18n"
 import { dateLocale } from "./locale"
+import type { GoRefusal } from "@opencode/schema/go-refusal"
 
 /** A model as the usage limits read it: its OpenCode IDs, its price and context window, and its provider. */
 export type LimitedModel = {
@@ -94,6 +95,29 @@ export function formatReset(at: number) {
   return date.getHours() === 0 && date.getMinutes() === 0 ? day : t("{{day}}, {{time}}", { day, time })
 }
 
+/** A day as limits read it, such as "Dec 20". */
+export function formatDay(at: number) {
+  return new Date(at).toLocaleDateString(dateLocale(), { month: "short", day: "numeric" })
+}
+
+/** A Go usage window as people say it: 5-hour, weekly or monthly. */
+export function goWindowName(limitName: string | undefined) {
+  return limitName === "5 hour" ? t("5-hour") : limitName
+}
+
+/** The label for a next step OpenCode Console offers on a Go refusal, naming `plan` where it renews or resumes. */
+export function goActionLabel(kind: GoRefusal.ActionKind, plan = "Go") {
+  return {
+    renew: t("Renew {{plan}}", { plan }),
+    pay: t("Pay for next month"),
+    update_payment: t("Update payment method"),
+    resume: t("Resume {{plan}}", { plan }),
+    extra_usage: t("Turn on Use balance"),
+    upgrade: t("Upgrade to Go Plus"),
+    add_balance: t("Add balance"),
+  }[kind]
+}
+
 /** When a refused request's limit resets: OpenCode Console names it `resetsAt` in every protocol's error envelope. */
 export function refusalReset(error: { readonly response?: { readonly body: string } } | undefined) {
   const at = Date.parse(/"resetsAt"\s*:\s*"([^"]+)"/.exec(error?.response?.body ?? "")?.[1] ?? "")
@@ -126,16 +150,16 @@ export function goLimitLink(error: { readonly response?: { readonly body: string
 export function limitScope(budget: UsageLimitsBudget, workspace: string | undefined) {
   const who =
     budget.scope === "each"
-      ? "Only you"
+      ? t("Only you")
       : budget.shared
-        ? `Everyone in ${workspace ?? "the workspace"}`
-        : "You and others"
+        ? t("Everyone in {{workspace}}", { workspace: workspace ?? t("the workspace") })
+        : t("You and others")
   if (budget.per === "model") return who
   return `${who} · ${limitModels(budget)}`
 }
 
 function limitModels(budget: UsageLimitsBudget) {
-  if (budget.coverage === "all") return "All models"
+  if (budget.coverage === "all") return t("All models")
   const vendors = budget.vendors.length > 0 ? list(budget.vendors) : undefined
   const price = budget.inputPriceAtLeast === undefined ? undefined : `${formatDollars(budget.inputPriceAtLeast)} per 1M`
   if (vendors && price) return `${vendors} models over ${price}`

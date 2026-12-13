@@ -66,6 +66,9 @@ export function make(input: {
   readonly bus: Pick<Bus.Interface, "publish">
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly isActive: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
+  // Upstream moved `serialized` from a module-level export onto the SessionInbox service instance, so the
+  // mirror must share that instance's per-session lock (the same one the runner's promote path holds).
+  readonly serialized: SessionInbox.Interface["serialized"]
 }): Interface {
   const bus = input.bus
   // A local turn or a staged revert owns the transcript's tail; a mirrored turn waits until it is settled.
@@ -82,7 +85,7 @@ export function make(input: {
     const text = author ? `${author}: ${request.text}` : request.text
     const metadata = { ...request.metadata, mirror: author ? { author } : {} }
     // Admission and delivery share the inbox lock, so a runner promoting input never sees the row in between.
-    yield* SessionInbox.serialized(
+    yield* input.serialized(
       request.sessionID,
       Effect.gen(function* () {
         yield* bus.publish(SessionEvent.InboxEnqueued, {

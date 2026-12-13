@@ -1,37 +1,30 @@
-import type { ProviderPackage } from "../provider-package.js"
-import * as OpenAIResponses from "../protocols/openai-responses.js"
-import type { ProviderAuthOption } from "../route/auth-options.js"
-import { Route } from "../route/client.js"
-import { Endpoint } from "../route/endpoint.js"
+import { Api } from "../api.js"
+import { OpenAIResponses } from "../protocols/openai-responses.js"
+import { Provider } from "../provider.js"
 import { retrying } from "../route/executor.js"
-import { ProviderID, type ModelID, type RequestOptions } from "../schema/index.js"
-import { withOpenAIOptions, type OpenAIProviderOptionsInput } from "./openai-options.js"
-import { bearerRouteDefaults } from "./settings.js"
+import { ProviderID } from "../schema/index.js"
+import { statelessResponses } from "./open-responses-options.js"
+import type { OpenAINativeOptionsInput } from "./openai-options.js"
 
 /** Provider identity for the ROKFOSS AI gateway. */
 export const id = ProviderID.make("rai")
 /** Display name of this provider. */
 export const displayName = "ROKFOSS AI"
 
-/** Canonical gateway endpoint; `configure({ baseURL })` points a model at another deployment. */
+/** Canonical gateway endpoint; a `baseURL` setting may name another path on the gateway itself. */
 const baseURL = "https://project.krfoss.org/api/rai/v1"
 /** The only host a key may travel to: the CDN rule and the API both live under this name (spec 5.9). */
 const gatewayHost = "project.krfoss.org"
 
-export type Config = Omit<RequestOptions, "providerOptions"> &
-  ProviderAuthOption<"optional"> & {
-    readonly baseURL?: string
-    /** Subscription owner id forwarded to the gateway as `X-RAI-Credential`. */
-    readonly credential?: string
-    readonly providerOptions?: OpenAIProviderOptionsInput
-  }
-
-export type Settings = ProviderPackage.Settings &
-  OpenAIProviderOptionsInput & {
-    readonly apiKey?: string | false
-    readonly baseURL?: string
-    readonly credential?: string
-  }
+/**
+ * Settings this provider takes: the connection settings and the Responses options every request sends, plus the
+ * subscription owner forwarded as `X-RAI-Credential` and the earlier `providerOptions` name for `native`.
+ */
+export type RaiSettings = Provider.Settings<OpenAINativeOptionsInput> & {
+  /** Subscription owner id forwarded to the gateway as `X-RAI-Credential`. */
+  readonly credential?: string
+  readonly providerOptions?: OpenAINativeOptionsInput
+}
 
 const CREDENTIAL_HEADER = "X-RAI-Credential"
 
@@ -64,29 +57,10 @@ export function safeBaseURL(value: string | undefined): string | undefined {
 
 /**
  * Spec 5.8: a request is served statelessly, so no caller option may turn server-side storage on. Applied to the body
- * the route actually serializes, which is the only place a caller cannot reach past.
+ * the transport actually serializes, which is the only place a caller cannot reach past.
  */
 const statelessBody = <Body>(body: Body): Body =>
   (typeof body === "object" && body !== null && !Array.isArray(body) ? { ...body, store: false } : body) as Body
-
-/**
- * Requests are served statelessly (`store: false`), so the gateway only lets a later turn replay reasoning when the
- * encrypted content came back. Ask for it on every request instead of relying on each caller to remember.
- */
-const reasoningInclude = ["reasoning.encrypted_content"]
-
-/** A caller that sets `include` itself still wins, so callers can narrow or widen what comes back. */
-const withReasoningInclude = (providerOptions: OpenAIProviderOptionsInput | undefined) =>
-  providerOptions?.include === undefined ? { ...providerOptions, include: reasoningInclude } : providerOptions
-
-/**
- * Spec 5.8: the reasoning include stays the default and `store` is pinned off after the merge, because the caller's own
- * `providerOptions` would otherwise be the last word and `withOpenAIOptions` merges them over its defaults.
- */
-const withStatelessOptions = (providerOptions: OpenAIProviderOptionsInput | undefined) => ({
-  ...withReasoningInclude(providerOptions),
-  store: false,
-})
 
 /**
  * The gateway sits behind a CDN rule that answers `403` with an HTML page to every other user agent, so this header is
@@ -106,14 +80,14 @@ const resolveHeaders = (given: Readonly<Record<string, string>> | undefined, cre
 }
 
 /**
- * The gateway speaks OpenAI Responses only, so this route reuses that protocol instead of cloning it. It also owns
- * the two deployment rules the gateway imposes: requests are stateless (spec 5.8) and throttles are retried there
- * (spec 5.9).
+ * The gateway speaks OpenAI Responses over HTTP only, so this API reuses that protocol and its SSE transport instead
+ * of OpenAI's WebSocket channel transport. It also owns the two deployment rules the gateway imposes: requests are
+ * stateless (spec 5.8) and throttles are retried there (spec 5.9).
  */
 const transport: typeof OpenAIResponses.httpTransport = {
   ...OpenAIResponses.httpTransport,
-  // `http.body` overlays the compiled body inside the transport, so pinning only what `body.from` produced would leave
-  // that path open: both are forced here, immediately before the JSON is serialized.
+  // `http.body` overlays the compiled body inside the transport, so pinning only what the protocol produced would
+  // leave that path open: both are forced here, immediately before the JSON is serialized.
   prepare: (input) =>
     OpenAIResponses.httpTransport.prepare({
       ...input,
@@ -123,59 +97,47 @@ const transport: typeof OpenAIResponses.httpTransport = {
           ? input.request
           : { ...input.request, http: { ...input.request.http, body: statelessBody(input.request.http.body) } },
     }),
-  // Only this route retries: `retrying` wraps the executor for these requests and leaves every other provider alone.
+  // Only this API retries. The HTTP transport sends through `Send.execute(runtime.http.execute, ...)`, applying its
+  // timeout/TLS layer around whatever executor it is given, so wrapping `runtime.http` here puts the retry loop
+  // inside that layer: each attempt is classified by the executor (status, body, code, Retry-After) before the
+  // loop decides, and a successful response's stream is never consumed twice.
   execute: (prepared, request, runtime, options) =>
-    OpenAIResponses.httpTransport.execute(prepared, request, { ...runtime, http: retrying(runtime.http) }, options),
+    OpenAIResponses.httpTransport.execute(prepared, request, { http: retrying(runtime.http) }, options),
 }
 
-export const route = Route.make({
-  id: "rai-responses",
-  provider: id,
-  providerMetadataKey: "rai",
+/** Responses over plain HTTP/SSE for the gateway, with the stateless defaults every request starts from. */
+const responses = Api.http({
+  name: "responses",
+  kind: "language",
   protocol: OpenAIResponses.protocol,
-  endpoint: Endpoint.path("/responses", { baseURL }),
+  path: OpenAIResponses.PATH,
   transport,
 })
 
-export const routes = [route]
+/**
+ * The ROKFOSS AI provider. `statelessResponses` is the base options layer (spec 5.8: `store: false` plus the
+ * encrypted-reasoning include), so a caller's own `include` still wins over it while `store` is pinned off again by
+ * the transport after every merge. A rejected `baseURL` falls back to the canonical endpoint: the key is only ever
+ * sent to the gateway (spec 5.9).
+ */
+export const rai = ({ credential, baseURL: requested, body, headers, ...settings }: RaiSettings = {}) =>
+  Provider.make({
+    id: "rai",
+    baseURL: safeBaseURL(requested) ?? baseURL,
+    auth: Provider.apiKey("RAI_API_KEY"),
+    apis: {
+      language: responses.with<OpenAINativeOptionsInput>({ options: statelessResponses }),
+    },
+  })({
+    ...settings,
+    baseURL: safeBaseURL(requested) ?? baseURL,
+    headers: resolveHeaders(headers, credential),
+    // A settings `body` is an overlay on the request body, so it is pinned here too (spec 5.8).
+    body: body === undefined ? undefined : statelessBody(body),
+  })
 
-export const configure = (input: Config = {}) => {
-  const { credential, providerOptions, baseURL: requested, http, ...configuration } = input
-  // A rejected base URL falls back to the canonical endpoint: the key is only ever sent to the gateway (spec 5.9).
-  const endpoint = safeBaseURL(requested) ?? baseURL
-  const overlay = http === undefined ? undefined : { ...http, body: statelessBody(http.body) }
-  const defaults = bearerRouteDefaults(
-    { ...configuration, ...(overlay === undefined ? {} : { http: overlay }), baseURL: endpoint },
-    "RAI_API_KEY",
-    baseURL,
-  )
-  const configuredRoute = route.with({ ...defaults, headers: resolveHeaders(defaults.headers, credential) })
-  const responses = (modelID: string | ModelID) =>
-    configuredRoute
-      .with(withOpenAIOptions(modelID, { providerOptions: withStatelessOptions(providerOptions) }))
-      .model<OpenAIProviderOptionsInput>({ id: modelID })
-  return { id, model: responses, responses, configure }
-}
+export type Settings = Provider.SettingsOf<typeof rai>
 
-export const provider = configure()
+export const model = Provider.entrypoint(rai)
 
-export const responses = provider.responses
-
-const config = ({
-  apiKey,
-  baseURL,
-  body,
-  headers,
-  credential,
-  ...providerOptions
-}: Settings = {}): Config => ({
-  apiKey,
-  baseURL,
-  headers: resolveHeaders(headers, credential),
-  // A settings `body` is an overlay on the request body, so it is pinned here too (spec 5.8).
-  http: body === undefined ? undefined : { body: statelessBody(body) },
-  providerOptions,
-})
-
-export const model: ProviderPackage.Model<Settings, OpenAIProviderOptionsInput> = (modelID, settings) =>
-  configure(config(settings)).responses(modelID)
+export * as RAI from "./rai.js"

@@ -131,6 +131,18 @@ export function permissionPresentation(
 
   if (action === "rai_tool") return raiToolPresentation(resources, metadata)
 
+  if (action === "artifact_publish") {
+    return {
+      icon: "↑",
+      title: t('Publish "{{title}}" to {{destination}} ({{visibility}})', {
+        title: text(metadata.title),
+        destination: text(metadata.destination),
+        visibility: text(metadata.visibility),
+      }),
+      lines: [],
+    }
+  }
+
   if (action === "doom_loop") {
     return {
       icon: "⟳",
