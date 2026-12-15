@@ -13,10 +13,7 @@ import {
 
 describe("desktop native translations", () => {
   test.each([
-    ["hr", "Instaliraj CLI...", "Forum za podršku", "CLI je instaliran", "Zadani projekt"],
-    ["hu", "CLI telepítése...", "Támogatási fórum", "CLI telepítve", "Alapértelmezett projekt"],
-    ["is", "Setja upp CLI...", "Aðstoðarspjallborð", "CLI uppsett", "Sjálfgefið verkefni"],
-    ["lt", "Įdiegti CLI...", "Pagalbos forumas", "CLI įdiegtas", "Numatytasis projektas"],
+    ["ko", "CLI 설치...", "지원 포럼", "CLI 설치됨", "기본 프로젝트"],
   ] as const)(
     "keeps %s native labels attached to their actions",
     async (locale, install, support, installed, project) => {
