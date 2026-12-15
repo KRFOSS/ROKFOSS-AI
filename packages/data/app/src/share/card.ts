@@ -413,7 +413,7 @@ export function drawShareCard(
   drawLogo(ctx, options.logo, colors, pad, pad, logo)
 
   const focus = focusAt(card, options, time, timing)
-  ctx.direction = dir(card.locale)
+  ctx.direction = dir()
   const top = drawIntro(ctx, card, options, colors, width, pad + 88 + 48 * logo, time)
   ctx.direction = "ltr"
   const progress = Math.min(1, time / timing.build)
@@ -1474,7 +1474,7 @@ function drawSlide(
   ctx.textBaseline = "alphabetic"
 
   if (index < 0) {
-    ctx.direction = dir(card.locale)
+    ctx.direction = dir()
     // The headline, as large as fits in five lines, set in the middle of the space, under its eyebrow.
     const sizes = width > height ? [96, 84, 72, 64] : [104, 92, 80, 72, 64, 56]
     const size =
