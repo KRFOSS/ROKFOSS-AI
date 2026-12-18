@@ -149,41 +149,37 @@ label in an edited file has to be translated again, and a newly added workflow n
 
 #### Runners
 
-The only job sent to this project's own `r3` machine (`self-hosted`, `linux`, `x64`) is `release-fork`'s
-`build (linux)` group. It is a manual workflow, so no fork pull request can reach the machine, and the
-cross-compile is the one thing worth keeping off hosted runners. `build (windows)` runs on
-`ubuntu-24.04`: Windows targets are cross-compiled from Linux anyway, and the build script is bash
-with globs and `basename`. Because `runs-on` comes from the matrix, the two groups run at the same
-time instead of queueing on the single runner. The `unit` Linux leg was tried there and dropped:
+The organisation's own `krfoss` runner (`self-hosted`, `linux`, `x64`) runs the Linux jobs that need
+no root: `check.yml`'s `check`, `check-test.yml`'s `unit (linux)` and `build (linux)` legs, and
+`release-fork`'s `build (linux)` group. A job that a pull request can reach picks the runner through a
+`runs-on` expression that falls back to `ubuntu-24.04` when the pull request comes from a fork
+(`github.event.pull_request.head.repo.full_name != github.repository`), so untrusted code never runs
+on our hardware. `build (linux)` in both files never runs for pull requests at all, so its `runs-on`
+carries no guard.
 
-- **One machine runs one job.** `r3` is a single runner, so every job sent to it queues behind the
-  others, and a dev push never cancels the run before it (each run gets its own concurrency group, so
-  every commit gets a verdict). Three consecutive pushes left three `unit (linux)` jobs waiting.
-- **An offline runner queues instead of failing.** While `r3` is down its jobs stay `queued`, so the
-  checks never turn red or green — the same trap the Blacksmith labels caused. It does not retry and it
-  does not fail over to a hosted runner.
-- **It was not faster.** A measured `build (linux)` took 8m45s on `r3` against 8m05s on a hosted
-  runner, so the queue bought nothing.
+What stays on GitHub-hosted runners, and why:
 
-If a self-hosted machine is used again, give it only the one job whose wall time dominates a run, and
-remember that a pull request from a fork must never reach it (its code would execute on our hardware).
-The reasons below still apply to any job moved there:
-
-- **A pull request from a fork must never reach it.** The runner is ours, so untrusted code would
-  execute on our hardware. A `runs-on` that sends a job there has to compare
-  `github.event.pull_request.head.repo.full_name == github.repository` and fall back to
-  `ubuntu-24.04` for a fork pull request.
-- **The browser suites stay hosted.** They install Playwright's system packages with `sudo` and split
-  into four parallel shards, which one machine would run one after another.
+- **The browser suites (`e2e-suite`) stay hosted.** They install Playwright's system packages with
+  `sudo` and split into four parallel shards, which one machine would run one after another.
 - **Nothing that needs root or KVM runs there.** The runner has no passwordless `sudo` (so
-  `nix-quick-install-action` fails with `sudo: a password is required`) and no `/dev/kvm`. Any job
-  that installs system packages stays on a hosted runner; `nix-eval` was tried there and failed for
-  exactly this reason.
+  `nix-quick-install-action` fails with `sudo: a password is required`) and no `/dev/kvm`, so
+  `nix-eval` and every job that installs system packages stay hosted.
+- **The Rust checks stay hosted** (`check-ai-rs`, `check-cli-rs`, `check-process-daemon`): they
+  assume a preinstalled `rustup` toolchain, and a full cargo build on one machine would queue behind
+  the unit suite.
+- **`release-fork`'s `publish` stays hosted**: it runs `zip`, `sha256sum` and `gh`, and the runner
+  has no passwordless `sudo` to install anything it lacks.
+- **`build (windows)` in `release-fork` and `check-test` runs on `ubuntu-24.04`**: Windows targets
+  are cross-compiled from Linux anyway, and the build script is bash with globs and `basename`. The
+  matrix keeps `runs-on` per group, so the Windows group does not queue behind the Linux one.
 
-A self-hosted label appears once per job, so dropping it is a one-line change per job.
+Two properties of the machine to keep in mind before sending a new job there:
 
-`release-fork`'s `publish` stays hosted: it runs `zip`, `sha256sum` and `gh`, and `r3` has no
-passwordless `sudo` to install anything it lacks.
+- **One machine runs one job.** Every job sent to it queues behind the others, and a dev push never
+  cancels the run before it (each run gets its own concurrency group, so every commit gets a verdict).
+- **An offline runner queues instead of failing.** While the machine is down its jobs stay `queued`
+  — they neither turn the checks red nor fail over to a hosted runner — the same trap the Blacksmith
+  labels caused.
 
 `bun packages/tui/script/i18n-coverage.ts` reports strings that use `t()` without a translation and
 unwrapped English candidates, which is the worklist after an upstream merge.

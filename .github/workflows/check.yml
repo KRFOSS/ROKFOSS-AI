@@ -30,7 +30,9 @@ jobs:
   check:
     name: typecheck
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
+    # The job runs on this project's self-hosted runner; a pull request from a fork falls back to
+    # GitHub-hosted so untrusted fork code never executes on our machine.
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '["ubuntu-24.04"]' || '["self-hosted","linux","x64"]') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

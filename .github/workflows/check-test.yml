@@ -110,11 +110,9 @@ jobs:
         # on pushes and full nightly/manual runs. The release gate skips Windows while Bun crashes in the file watcher
         # on Windows runners in about one run in five.
         settings: ${{ fromJSON((github.event_name == 'pull_request' || inputs.release_gate || inputs.packages) && '[{"name":"linux","host":"ubuntu-24.04"}]' || '[{"name":"linux","host":"ubuntu-24.04"},{"name":"windows","host":"windows-2025"}]') }}
-    # Both legs run on GitHub-hosted runners. The self-hosted `r3` machine was tried for the Linux leg and dropped:
-    # it is one runner, so each dev push queues `unit (linux)` behind the previous commit's run (three consecutive
-    # pushes left three jobs waiting), and a measured `build (linux)` took 8m45s there against 8m05s hosted. This
-    # repository is public, so hosted minutes are free and the two legs run in parallel.
-    runs-on: ${{ matrix.settings.host }}
+    # The Linux leg runs on this project's self-hosted runner; a pull request from a fork falls back to
+    # GitHub-hosted so untrusted fork code never executes on our machine. The Windows leg stays hosted.
+    runs-on: ${{ fromJSON((matrix.settings.name == 'linux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '["self-hosted","linux","x64"]' || toJSON(matrix.settings.host)) }}
     defaults:
       run:
         shell: bash
@@ -226,11 +224,11 @@ jobs:
       matrix:
         settings:
           - name: linux
-            host: ubuntu-24.04
+            host: [self-hosted, linux, x64]
           - name: windows
             host: windows-2025
-    # Kept on a hosted runner: it competes with `unit` for the single self-hosted machine, and the unit suite is the
-    # longer of the two, so serialising them would make the whole run wait longer than running them in parallel.
+    # The Linux leg runs on this project's self-hosted runner. This job never runs for pull requests, so no fork
+    # code can reach the machine; the Windows leg stays GitHub-hosted.
     runs-on: ${{ matrix.settings.host }}
     defaults:
       run:
