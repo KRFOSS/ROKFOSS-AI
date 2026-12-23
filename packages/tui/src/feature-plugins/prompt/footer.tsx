@@ -29,20 +29,13 @@ export function PromptFooter(props: {
   const counts = createMemo(() =>
     props.sessionID
       ? busyCounts({ data: props.context.data, sessionID: props.sessionID, location: props.context.location })
-      : { scripts: 0, subagents: 0, shells: 0 },
+      : { scripts: 0, images: 0, videos: 0, subagents: 0, shells: 0 },
   )
-  const scripts = createMemo(() => {
-    const count = counts().scripts
-    return count ? t(count === 1 ? "{{count}} script" : "{{count}} scripts", { count }) : undefined
-  })
-  const subagents = createMemo(() => {
-    const count = counts().subagents
-    return count ? t(count === 1 ? "{{count}} subagent" : "{{count}} subagents", { count }) : undefined
-  })
-  const shells = createMemo(() => {
-    const count = counts().shells
-    return count ? t(count === 1 ? "{{count}} shell" : "{{count}} shells", { count }) : undefined
-  })
+  const scripts = createMemo(() => label(counts().scripts, "{{count}} script", "{{count}} scripts"))
+  const images = createMemo(() => label(counts().images, "{{count}} image", "{{count}} images"))
+  const videos = createMemo(() => label(counts().videos, "{{count}} video", "{{count}} videos"))
+  const subagents = createMemo(() => label(counts().subagents, "{{count}} subagent", "{{count}} subagents"))
+  const shells = createMemo(() => label(counts().shells, "{{count}} shell", "{{count}} shells"))
   const room = createMemo(() => boundRoomTitle(props.sessionID))
   // A room-bound session always says whether its local tools are on, with the key that flips them; another session
   // only says so when they are off. A leader chord reads as "first key, then the next" so nobody holds ctrl through it.
@@ -58,19 +51,27 @@ export function PromptFooter(props: {
     return { off, label: off ? t("Local tools off") : t("Local tools on"), hint }
   })
   const status = createMemo(() => {
-    if (!props.sessionID) return []
+    if (!props.sessionID) return { core: [] as string[], extras: [] as string[] }
     const session = props.context.data.session.get(props.sessionID)
-    if (!session) return []
+    if (!session) return { core: [] as string[], extras: [] as string[] }
     const usage = contextUsage(
       props.context.data.session.message.list(props.sessionID),
       props.context.data.location.model.list(session.location),
       session.revert?.messageID,
     )
-    const cost = props.context.data.session.cost(props.sessionID)
-    return [
+    const totalCost = props.context.data.session.cost(props.sessionID)
+    const subagentCost = session.parentID ? 0 : Math.max(0, totalCost - (session.cost ?? 0))
+    const core = [
       usage ? formatContextUsage(usage.tokens, usage.percent) : undefined,
-      cost > 0 ? money.format(cost) : undefined,
+      totalCost > 0 ? money.format(totalCost) : undefined,
     ].filter((item): item is string => Boolean(item))
+    const extras = [
+      usage?.cacheHitPercent !== undefined && !usage.coldStart
+        ? t("{{percent}}% cache", { percent: usage.cacheHitPercent })
+        : undefined,
+      subagentCost > 0 ? t("{{cost}} sub", { cost: money.format(subagentCost) }) : undefined,
+    ].filter((item): item is string => Boolean(item))
+    return { core, extras }
   })
   const roomLabel = () => (room() ? t("Room {{room}} · recording", { room: room() ?? "" }) : undefined)
   const localToolsText = () => {
@@ -78,11 +79,15 @@ export function PromptFooter(props: {
     if (!value) return undefined
     return value.hint ? `${value.label} (${value.hint})` : value.label
   }
-  // Every piece of the details row, in order, for measuring and for deciding whether the row shows at all.
-  const details = createMemo(() =>
-    [roomLabel(), localToolsText(), ...status()].filter((item): item is string => Boolean(item)),
+  // The fork's room / local-tools pieces are measured at the front of the status core (see `layout`): the
+  // upstream layout sheds only extras, so they are never dropped individually. They are rendered separately
+  // below because local tools needs its own color and click-to-toggle, not just its plain text.
+  const forkDetails = createMemo(() =>
+    [roomLabel(), localToolsText()].filter((item): item is string => Boolean(item)),
   )
-  const live = createMemo(() => [scripts(), subagents(), shells()].filter((item): item is string => Boolean(item)))
+  const live = createMemo(() =>
+    [scripts(), images(), videos(), subagents(), shells()].filter((item): item is string => Boolean(item)),
+  )
   const goal = createGoal(props.context, () => props.sessionID)
   // Prompt hints read as disabled while the session does not own input, e.g. while a side panel is focused.
   const interactive = useInteractivity()
@@ -90,20 +95,46 @@ export function PromptFooter(props: {
   const layout = createMemo(() => {
     const hints = props.hints !== false
     const command = hints ? shortcut("command.palette.show") : undefined
-    if (details().length === 0) return { usage: false, shortcuts: hints && dimensions().width >= 44 }
+    const items = status()
+    const fork = forkDetails()
+    if (fork.length === 0 && items.core.length === 0 && items.extras.length === 0)
+      return { usage: [] as string[], shortcuts: hints && dimensions().width >= 44 }
     return promptFooterLayout({
       width: Math.max(0, dimensions().width - 8),
-      usage: details(),
+      core: [...fork, ...items.core],
+      extras: items.extras,
       shortcuts: command ? [`${command} ${t("commands")}`] : [],
     })
   })
+  // Which pieces the layout kept: `usage` holds the fork pieces first, then the status core, then whichever
+  // extras fit. The fork pieces render on their own below (local tools needs its color/click); the rest of
+  // `usage` renders as the upstream status text.
+  const roomVisible = createMemo(() => {
+    const value = roomLabel()
+    return value && layout().usage.includes(value) ? value : undefined
+  })
+  const localToolsVisible = createMemo(() => {
+    const value = localTools()
+    const text = localToolsText()
+    return value && text && layout().usage.includes(text) ? value : undefined
+  })
+  const statusVisible = createMemo(() => layout().usage.filter((item) => !forkDetails().includes(item)))
 
   return (
     <Switch>
       <Match when={props.mode === "normal"}>
         <Switch>
-          <Match when={goal() || live().length > 0 || details().length > 0}>
-            <box flexDirection="row" flexShrink={props.showDetails && layout().usage ? 0 : 1} minWidth={0}>
+          <Match
+            when={
+              goal() ||
+              live().length > 0 ||
+              status().core.length > 0 ||
+              status().extras.length > 0 ||
+              roomLabel() ||
+              localTools()
+            }
+          >
+            <box flexDirection="row" flexShrink={props.showDetails && layout().usage.length > 0 ? 0 : 1} minWidth={0}>
               <Show when={live().length > 0}>
                 <box
                   flexShrink={0}
@@ -130,8 +161,8 @@ export function PromptFooter(props: {
                 </Show>
                 <GoalStatus context={props.context} sessionID={props.sessionID ?? ""} goal={goal} />
               </Show>
-              <Show when={props.showDetails && layout().usage && details().length > 0}>
-                <Show when={roomLabel()}>
+              <Show when={props.showDetails && layout().usage.length > 0}>
+                <Show when={roomVisible()}>
                   {(value) => (
                     <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
                       <Show when={live().length > 0 || goal()}> · </Show>
@@ -139,11 +170,11 @@ export function PromptFooter(props: {
                     </text>
                   )}
                 </Show>
-                <Show when={localTools()}>
+                <Show when={localToolsVisible()}>
                   {(value) => (
                     <box flexShrink={0} onMouseUp={() => props.context.keymap.dispatch("session.local_tools.toggle")}>
                       <text fg={props.context.theme.text.muted} wrapMode="none">
-                        <Show when={live().length > 0 || goal() || roomLabel()}> · </Show>
+                        <Show when={live().length > 0 || goal() || roomVisible()}> · </Show>
                         <span
                           style={{
                             fg: value().off
@@ -158,10 +189,10 @@ export function PromptFooter(props: {
                     </box>
                   )}
                 </Show>
-                <Show when={status().length > 0}>
+                <Show when={statusVisible().length > 0}>
                   <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
-                    <Show when={live().length > 0 || goal() || roomLabel() || localTools()}> · </Show>
-                    {status().join(" · ")}
+                    <Show when={live().length > 0 || goal() || roomVisible() || localToolsVisible()}> · </Show>
+                    {statusVisible().join(" · ")}
                   </text>
                 </Show>
               </Show>
@@ -223,15 +254,32 @@ export default Plugin.define({
   },
 })
 
-function promptFooterLayout(input: { width: number; usage: string[]; shortcuts: string[] }) {
-  const usage = input.usage.join(" · ")
+function promptFooterLayout(input: { width: number; core: string[]; extras: string[]; shortcuts: string[] }) {
   const shortcuts = input.shortcuts.join(" · ")
   const available = Math.max(0, input.width - Math.min(28, Math.floor(input.width / 2)))
-  if (usage && shortcuts && stringWidth(`${usage} · ${shortcuts}`) <= available) {
-    return { usage: true, shortcuts: true }
+  // Progressively shed lower-priority extras (subagent breakdown, cache %) before hiding core context & cost.
+  const candidates: string[][] = []
+  for (let keep = input.extras.length; keep >= 0; keep--) {
+    const items = [...input.core, ...input.extras.slice(0, keep)]
+    if (items.length > 0) candidates.push(items)
   }
-  if (usage && stringWidth(usage) <= available) return { usage: true, shortcuts: false }
-  if (!usage && shortcuts && stringWidth(shortcuts) <= available) return { usage: false, shortcuts: true }
-  return { usage: false, shortcuts: false }
+  for (const items of candidates) {
+    const text = items.join(" · ")
+    if (shortcuts && stringWidth(`${text} · ${shortcuts}`) <= available) {
+      return { usage: items, shortcuts: true }
+    }
+  }
+  for (const items of candidates) {
+    const text = items.join(" · ")
+    if (stringWidth(text) <= available) return { usage: items, shortcuts: false }
+  }
+  if (shortcuts && stringWidth(shortcuts) <= available) return { usage: [], shortcuts: true }
+  return { usage: [], shortcuts: false }
+}
+
+// Upstream takes a bare noun and pluralizes it with "s"; the fork passes the full template keys instead so
+// each count stays a static, translatable string in the Korean dictionary.
+function label(count: number, singular: string, plural: string) {
+  return count ? t(count === 1 ? singular : plural, { count }) : undefined
 }
 

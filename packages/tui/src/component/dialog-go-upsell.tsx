@@ -39,7 +39,6 @@ export function waitForGoUpsellConnect() {
 }
 
 export function DialogGoUpsell(props: {
-  reset?: string
   canContinue?: () => boolean
   onSubscribe: () => void
   onDontShowAgain: () => void
@@ -156,7 +155,6 @@ export function DialogGoUpsell(props: {
             <scrollbox maxHeight={bodyMaxHeight()} flexShrink={1}>
               <text fg={theme.text.muted} bg={textBg()} wrapMode="word">
                 {t("You've used today's free messages.")}
-                {props.reset ? ` ${t("Resets at {{time}}.", { time: props.reset })}` : ""}
               </text>
               <text fg={theme.text.muted} bg={textBg()} wrapMode="word">
                 {t("OpenCode Go gives you reliable access to the best open-source models for $10/month.")}
@@ -168,7 +166,6 @@ export function DialogGoUpsell(props: {
           <box>
             <text fg={theme.text.muted} bg={textBg()} wrapMode="word">
               {t("You've used today's free messages.")}
-              {props.reset ? ` ${t("Resets at {{time}}.", { time: props.reset })}` : ""}
             </text>
             <text fg={theme.text.muted} bg={textBg()} wrapMode="word">
               {t("OpenCode Go gives you reliable access to the best open-source models for $10/month.")}

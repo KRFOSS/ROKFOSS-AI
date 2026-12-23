@@ -58,7 +58,7 @@ export function usePathActions(input: {
           ...(folder
             ? [
                 {
-                  title: t("Open folder"),
+                  title: t("Reveal folder"),
                   value: "location.open",
                   description: t("in system file manager"),
                   onSelect: (dialog: DialogContext) => {

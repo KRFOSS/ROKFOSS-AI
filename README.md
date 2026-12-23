@@ -84,6 +84,8 @@ bun run test
 bun run dev:desktop
 ```
 
+소스에서 데스크톱 앱(Rune)을 빌드하거나 dev 데스크톱 빌드를 써 보려면 [`packages/desktop`](./packages/desktop)을 참고하세요.
+
 Nix로 데스크톱 앱을 실행할 수도 있습니다.
 
 ```bash

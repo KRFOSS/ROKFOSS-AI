@@ -1,16 +1,17 @@
 import { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
-import type {
-  ConnectionInfo,
-  IntegrationCommandConnectOutput,
-  IntegrationInfo,
-  IntegrationOauthConnectOutput,
-  IntegrationOAuthMethod,
-  FormAnswer,
-  FormField,
-  FormFields,
-  FormValue,
-  LocationRef,
+import {
+  isIntegrationNotFoundError,
+  type ConnectionInfo,
+  type IntegrationCommandConnectOutput,
+  type IntegrationInfo,
+  type IntegrationOauthConnectOutput,
+  type IntegrationOAuthMethod,
+  type FormAnswer,
+  type FormField,
+  type FormFields,
+  type FormValue,
+  type LocationRef,
 } from "@opencode/client"
 import { openUrl } from "@opencode/util/open"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
@@ -162,7 +163,10 @@ export function DialogIntegration(
       const connections = members.flatMap((member) => member.connections)
       let category = "Services"
       if (integration.id in INTEGRATION_PRIORITY) category = "Popular"
-      const status = members.map((member) => member.connections[0]?.status).find((status) => status !== undefined)
+      // The integration's own status covers a sign-in nobody has made yet, which has no connection to carry one.
+      const status = members
+        .map((member) => member.connections[0]?.status ?? member.experimental?.status)
+        .find((status) => status !== undefined)
       return {
         title: integration.name,
         value: integration.id,
@@ -539,6 +543,7 @@ function CommandPending(props: {
   const [output, setOutput] = createSignal("")
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
+  let disposed = false
 
   const poll = () => {
     void client.api.integration.command
@@ -548,6 +553,7 @@ function CommandPending(props: {
         location: locationQuery(props.location),
       })
       .then((result) => {
+        if (disposed) return
         const status = result.data
         if (status.status === "pending") {
           setOutput(status.message ?? "")
@@ -566,7 +572,11 @@ function CommandPending(props: {
         dialog.clear()
       })
       .catch((cause) => {
-        settled = true
+        if (disposed) return
+        if (isIntegrationNotFoundError(cause) && Date.now() < props.attempt.time.expires) {
+          timer = setTimeout(poll, 500)
+          return
+        }
         toast.show({ variant: "error", message: errorMessage(cause) })
         dialog.clear()
       })
@@ -574,6 +584,7 @@ function CommandPending(props: {
 
   onMount(poll)
   onCleanup(() => {
+    disposed = true
     if (timer) clearTimeout(timer)
     if (settled) return
     void client.api.integration.command.cancel({
@@ -678,6 +689,8 @@ function OAuthStarting(props: {
   const dialog = useDialog()
   const client = useClient()
   const toast = useToast()
+  let closed = false
+  let handedOff = false
 
   onMount(() => {
     void client.api.integration.oauth
@@ -688,6 +701,15 @@ function OAuthStarting(props: {
         ...(props.answer ? { answer: props.answer } : {}),
       })
       .then((result) => {
+        if (closed) {
+          void client.api.integration.oauth.cancel({
+            integrationID: props.integration.id,
+            attemptID: result.data.attemptID,
+            location: locationQuery(props.location),
+          })
+          return
+        }
+        handedOff = true
         if (result.data.mode === "code") {
           dialog.replace(() => (
             <OAuthCode
@@ -711,9 +733,13 @@ function OAuthStarting(props: {
         ))
       })
       .catch((cause) => {
+        if (closed) return
         toast.show({ variant: "error", message: errorMessage(cause) })
         dialog.clear()
       })
+  })
+  onCleanup(() => {
+    if (!handedOff) closed = true
   })
 
   return <OAuthView title={props.method.label} message="Starting authorization…" />
@@ -761,6 +787,7 @@ function OAuthAuto(props: {
   const theme = useTheme().surface("dialog")
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
+  let disposed = false
 
   const open = () => {
     openUrl(props.attempt.url).catch(() =>
@@ -811,6 +838,7 @@ function OAuthAuto(props: {
         location: locationQuery(props.location),
       })
       .then((result) => {
+        if (disposed) return
         const status = result.data
         if (status.status === "pending") {
           timer = setTimeout(poll, 500)
@@ -825,7 +853,13 @@ function OAuthAuto(props: {
         dialog.clear()
       })
       .catch((cause) => {
-        settled = true
+        if (disposed) return
+        // The attempt outlives its integration's registration, which is missing while plugins load or reload.
+        if (isIntegrationNotFoundError(cause) && Date.now() < props.attempt.time.expires) {
+          timer = setTimeout(poll, 500)
+          return
+        }
+        // A failed status check doesn't end the attempt, so closing still cancels it.
         toast.show({ variant: "error", message: errorMessage(cause) })
         dialog.clear()
       })
@@ -836,6 +870,7 @@ function OAuthAuto(props: {
     poll()
   })
   onCleanup(() => {
+    disposed = true
     if (timer) clearTimeout(timer)
     if (settled) return
     void client.api.integration.oauth.cancel({
@@ -875,9 +910,7 @@ function OAuthAuto(props: {
         description={() => (
           <box gap={1}>
             <text fg={theme.text.muted}>{props.attempt.instructions}</text>
-            <Show when={props.attempt.notice}>
-              {(notice) => <text fg={theme.text.muted}>{notice()}</text>}
-            </Show>
+            <Show when={props.attempt.notice}>{(notice) => <text fg={theme.text.muted}>{notice()}</text>}</Show>
             <LinkRows url={props.attempt.url} />
             <text fg={theme.text.muted}>
               Waiting for authorization… Press enter to open the link. If the browser can't reach this machine, paste
@@ -939,9 +972,7 @@ function OAuthCode(props: {
       description={() => (
         <box gap={1}>
           <text fg={theme.text.muted}>{props.attempt.instructions}</text>
-          <Show when={props.attempt.notice}>
-            {(notice) => <text fg={theme.text.muted}>{notice()}</text>}
-          </Show>
+          <Show when={props.attempt.notice}>{(notice) => <text fg={theme.text.muted}>{notice()}</text>}</Show>
           <LinkRows url={props.attempt.url} />
           <Show when={error()}>{(value) => <text fg={theme.text.feedback.error.base}>{value()}</text>}</Show>
         </box>
@@ -998,9 +1029,7 @@ function OAuthView(props: {
               <Show when={props.instructions}>
                 {(instructions) => <text fg={theme.text.muted}>{instructions()}</text>}
               </Show>
-              <Show when={props.notice}>
-                {(notice) => <text fg={theme.text.muted}>{notice()}</text>}
-              </Show>
+              <Show when={props.notice}>{(notice) => <text fg={theme.text.muted}>{notice()}</text>}</Show>
             </box>
           )}
         </Show>
@@ -1424,14 +1453,9 @@ async function connected(
   toast.show({ variant: "success", message: `Connected ${integration.name}${who}` })
   if (onConnected) {
     // One integration can serve several providers, such as OpenCode's workspace models and OpenCode Go, so the
-    // model picker that follows lists all of them rather than the first.
-    onConnected(
-      (data.location.provider.list(location) ?? []).some(
-        (provider) => provider.integrationID === integration.id || provider.id === integration.id,
-      )
-        ? integration.id
-        : undefined,
-    )
+    // model picker that follows lists all of them rather than the first. A gateway such as LiteLLM has no provider
+    // until it discovers its models, so the picker decides once they have had time to arrive.
+    onConnected(integration.id)
     return
   }
   dialog.clear()

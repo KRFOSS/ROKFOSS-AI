@@ -26,6 +26,8 @@ interface SubagentEntry {
   prefix: string
 }
 
+const subagentTabMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
+
 export function SubagentsTab(props: { sessionID: string }) {
   const renderer = useRenderer()
   const route = useRouteData("session")
@@ -212,9 +214,12 @@ export function SubagentsTab(props: { sessionID: string }) {
           <For each={entries()}>
             {(entry, index) => {
               const active = createMemo(() => index() === store.selected)
+              const cost = createMemo(() => data.session.cost(entry.sessionID))
               const status = createMemo(() => {
-                if (entry.status === "running") return "Running"
-                return ""
+                const parts: string[] = []
+                if (cost() > 0) parts.push(subagentTabMoney.format(cost()))
+                if (entry.status === "running") parts.push("Running")
+                return parts.join(" · ")
               })
               return (
                 <box

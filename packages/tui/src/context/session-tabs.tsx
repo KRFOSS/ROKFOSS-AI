@@ -47,6 +47,8 @@ type PersistedState = {
 export type ScrollAnchor = {
   target: AnchorTarget
   screenY: number
+  /** Whether a message jump had blank rows below the transcript. */
+  slack?: boolean
 }
 
 const empty = (): TabsState => ({ tabs: [], unread: {} })
@@ -73,6 +75,7 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
     // Keyed reconcile keeps tab object identity across reorders, so strip rows move instead of
     // mutating in place, which per-row animations and drag state depend on.
     const [store, updateStore] = storage.store<PersistedState>("tabs", {
+      perServer: true,
       initial: {
         global: empty(),
         cwd: {},
@@ -200,21 +203,40 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
             ? ("question" as const)
             : (false as const),
         // Parked synthetic context (user shells, plan reminders) stays pending without execution; only work counts as busy.
-        busy: members.some(
-          (id) =>
-            data.session.status(id) === "running" ||
-            data.session.pending.list(id).some((item) => item.type !== "synthetic"),
-        ),
+        // An input admitted before the latest idle was left behind by a run that settled without it (e.g. one that
+        // failed before promotion), so nothing is working on it.
+        busy: members.some((id) => {
+          if (data.session.status(id) === "running") return true
+          const idle = data.session.get(id)?.time.idle
+          return data.session.pending
+            .list(id)
+            .some((item) => item.type !== "synthetic" && (idle === undefined || item.time.created > idle))
+        }),
         renaming: data.session.title.pending(session),
       }
     }
 
+    // The tab strip is shared between terminals. Only keep visits while the tab stays open here.
+    // Program status reports sessions only, so a room tab (or the "dummy" continue placeholder) viewed
+    // here must not leak into the set: its id is not a session id the server knows.
+    const programSessions = createMemo<Set<string>>((previous) => {
+      const routed = current()
+      const viewed =
+        routed && !isRoomTab(routed) && !(route.data.type === "session" && route.data.sessionID === "dummy")
+          ? routed
+          : undefined
+      const tabs = enabled() ? state().tabs.filter((tab) => !isRoomTab(tab.sessionID)) : []
+      const ids = new Set<string>()
+      tabs.forEach((tab) => {
+        if (tab.sessionID === viewed || previous?.has(tab.sessionID)) ids.add(tab.sessionID)
+      })
+      if (viewed) ids.add(viewed)
+      return ids
+    })
     createProgramStatus({
       renderer,
       sessions: () => {
-        const viewed = route.data.type === "session" && route.data.sessionID !== "dummy" ? current() : undefined
-        const tabs = enabled() ? state().tabs.filter((tab) => !isRoomTab(tab.sessionID)).map((tab) => tab.sessionID) : []
-        return Array.from(new Set(viewed ? [...tabs, viewed] : tabs)).flatMap((sessionID): PendingSession[] => {
+        return Array.from(programSessions()).flatMap((sessionID): PendingSession[] => {
           const session = status(sessionID)
           if (session.attention)
             return [
@@ -227,7 +249,13 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
               },
             ]
           if (session.busy) return [{ id: sessionID, title: title(sessionID), state: "working" }]
-          return []
+          if (!config.experimental?.["terminal-results"] || !session.unread) return []
+          // Reading the visible session should not flash a badge while session.view is in flight.
+          if (sessionID === current() && focused() !== false) return []
+          const outcome = data.session.get(sessionID)?.outcome
+          if (outcome !== "succeeded" && outcome !== "failed") return []
+          if (data.job.list(sessionID).length) return []
+          return [{ id: sessionID, title: title(sessionID), state: outcome === "failed" ? "error" : "done" }]
         })
       },
     })
@@ -298,7 +326,7 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
     createEffect(() => {
       viewRetry()
       if (focused() !== true) return
-      if (route.data.type !== "session" || route.data.sessionID === "dummy") return
+      if (route.data.type !== "session") return
       const sessionID = root(route.data.sessionID)
       const idle = data.session.get(sessionID)?.time.idle
       if (idle === undefined || !isUnread(sessionID) || acknowledged.get(sessionID) === idle) return

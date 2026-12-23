@@ -213,6 +213,9 @@ export function RunFooterView(props: RunFooterViewProps) {
     const current = usage()
     return current && current.tokens > 0 ? formatContextUsage(current.tokens, current.percent) : ""
   })
+  const cacheHit = createMemo(() =>
+    usage()?.cacheHitPercent !== undefined ? `${usage()!.cacheHitPercent}% cache` : "",
+  )
   const cost = createMemo(() => (usage()?.cost ? money.format(usage()!.cost!) : ""))
   const takeover = createMemo(() => exiting() || (busy() && armed()) || !!props.state().notice.trim())
   const footerDetails = createMemo(() => props.miniSettings().footer === "show" && !takeover())
@@ -240,6 +243,7 @@ export function RunFooterView(props: RunFooterViewProps) {
     const details = [busy() ? t("running") : t("idle"), t("agent {{name}}", { name: props.currentAgent() })]
     if (current) details.push(variant ? `${current} ${t(variant)}` : current)
     if (contextUsage()) details.push(contextUsage())
+    if (cacheHit()) details.push(cacheHit())
     if (cost()) details.push(cost())
     if (queuedPrompts().length > 0) details.push(t("{{count}} pending", { count: queuedPrompts().length }))
     if (activeTabs().length > 0)
@@ -499,7 +503,7 @@ export function RunFooterView(props: RunFooterViewProps) {
         footerDetails() && contextUsage()
           ? {
               compact: usage()?.percent === undefined ? contextUsage() : `${usage()!.percent}% ctx`,
-              full: contextUsage(),
+              full: cacheHit() ? `${contextUsage()} · ${cacheHit()}` : contextUsage(),
             }
           : undefined,
       cost: footerDetails() ? cost() : undefined,

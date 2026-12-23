@@ -136,6 +136,11 @@ never start. The workflows above therefore use GitHub-hosted labels:
 | `blacksmith-6vcpu-macos-15`        | `macos-15`         |
 | `blacksmith-6vcpu-macos-26`        | `macos-26`         |
 | `blacksmith-6vcpu-macos-latest`    | `macos-latest`     |
+| `blacksmith-8vcpu-ubuntu-2404`     | `ubuntu-24.04`     |
+| `blacksmith-16vcpu-ubuntu-2404`    | `ubuntu-24.04`     |
+| `blacksmith-16vcpu-ubuntu-2404-arm` | `ubuntu-24.04-arm` |
+| `blacksmith-8vcpu-windows-2025`    | `windows-2025`     |
+| `blacksmith-16vcpu-windows-2025`   | `windows-2025`     |
 
 The upstream website source, `deploy-site.yml`, and `check-docs.yml` are removed. The README screenshot
 and shared navigation logos live in `.github/assets` and `packages/nav-menus/assets/brand` instead.
@@ -159,8 +164,10 @@ carries no guard.
 
 What stays on GitHub-hosted runners, and why:
 
-- **The browser suites (`e2e-suite`) stay hosted.** They install Playwright's system packages with
-  `sudo` and split into four parallel shards, which one machine would run one after another.
+- **The browser suites stay hosted if upstream brings them back.** Upstream removed `e2e-suite` and
+  the `affected` job from `check-test.yml` in the 2026-12-23 merge. Upstream's browser suites install
+  Playwright's system packages with `sudo` and split into parallel shards, which one machine would run
+  one after another.
 - **Nothing that needs root or KVM runs there.** The runner has no passwordless `sudo` (so
   `nix-quick-install-action` fails with `sudo: a password is required`) and no `/dev/kvm`, so
   `nix-eval` and every job that installs system packages stay hosted.
