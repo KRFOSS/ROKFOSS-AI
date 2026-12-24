@@ -79,8 +79,46 @@ jobs:
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           echo "releasing $tag" >> "$GITHUB_STEP_SUMMARY"
 
+  # CLI가 바이너리에 embed하는 Rune Web(wasm) 번들을 한 번만 빌드한다. 업스트림 release.yml의 build-web과
+  # 같은 일을 하지만, 이 포크는 릴리스 채널이 항상 latest가 아니므로 OPENCODE_WEB_FAST=1(fat LTO와
+  # wasm-opt -Oz 생략)로 돌린다. 번들이 없으면 packages/cli/script/app-assets.ts가 빌드를 중단한다.
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - id: bindgen
+        name: Read wasm-bindgen version
+        working-directory: packages/desktop
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen-cli
+        env:
+          WASM_BINDGEN_VERSION: ${{ steps.bindgen.outputs.version }}
+        run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked --force
+      - name: Build Rune Web
+        working-directory: packages/desktop
+        shell: pwsh
+        env:
+          CARGO_INCREMENTAL: "0"
+          OPENCODE_WEB_FAST: "1"
+        run: scripts/web.ps1 -NoServe -Out "$env:RUNNER_TEMP/web"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: ${{ runner.temp }}/web
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
   build:
-    needs: plan
+    needs: [plan, web]
     name: build ${{ matrix.group }}
     # The Linux cross-compile runs on this project's own machine (`r3`, Linux x64): the workflow is manual-only so no
     # fork pull request can reach it, and it keeps that part of a release off hosted minutes. `runs-on` comes from the
@@ -99,6 +137,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Download the embedded web bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: ${{ runner.temp }}/in-web
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -113,6 +156,8 @@ jobs:
           OPENCODE_VERSION: ${{ needs.plan.outputs.version }}
           # Cross-compiles by downloading the matching Bun release binary for each target.
           BUN_COMPILE_RELEASE: bun-v1.4.4
+          # The Rune Web bundle the `web` job built; without it the CLI build stops.
+          OPENCODE_WEB_DIR: ${{ runner.temp }}/in-web
           # Read-only; raises the rate limit for Bun release downloads.
           GH_TOKEN: ${{ github.token }}
         run: |
